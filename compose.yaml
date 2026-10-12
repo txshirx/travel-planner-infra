@@ -12,6 +12,10 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
+    volumes: [redisdata:/data]
 
 volumes:
   pgdata:
