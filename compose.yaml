@@ -1,4 +1,17 @@
 name: travel-planner
+x-backend: &backend
+  build: ../travel-planner-backend
+  environment:
+    DATABASE_URL: postgresql://planner:${POSTGRES_PASSWORD:?set hex password}@postgres:5432/planner
+    REDIS_HOST: redis
+    APP_ORIGIN: http://localhost:8080
+    TRUST_PROXY: "1"
+    CSRF_SECRET: ${CSRF_SECRET:?set secret}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_started
 services:
   postgres:
     image: postgres:17-alpine
@@ -16,6 +29,19 @@ services:
     image: redis:7.4-alpine
     command: redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
     volumes: [redisdata:/data]
+  migrate:
+    <<: *backend
+    command: ["npm", "run", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  backend:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
 
 volumes:
   pgdata:
