@@ -1,0 +1,53 @@
+name: Deploy staging
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Backend image digest (sha256:... from the backend CI summary)
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: travel-planner-staging
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch immutable backend image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/txshirx/travel-planner-backend@$DIGEST"
+          docker pull "$image"
+          docker tag "$image" "planner-stage:${DIGEST#sha256:}"
+          docker logout ghcr.io
+      - name: Transfer image, migrate, deploy and verify
+        env:
+          HOST: ${{ vars.STAGE_SSH_HOST }}
+          USERNAME: ${{ vars.STAGE_SSH_USER }}
+          SSH_KEY: ${{ secrets.STAGE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGE_KNOWN_HOSTS }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ && "$USERNAME" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
+          remote=(ssh -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/hosts" "$USERNAME@$HOST")
+          sha=${DIGEST#sha256:}
+          docker save "planner-stage:$sha" | gzip -1 | "${remote[@]}" 'docker load'
+          "${remote[@]}" "bash -s -- $sha" < scripts/stage-release.sh
