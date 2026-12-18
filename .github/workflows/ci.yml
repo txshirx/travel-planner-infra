@@ -10,3 +10,17 @@ jobs:
       - run: node scripts/init.mjs
       - run: docker compose config --quiet
       - run: docker run --rm --add-host backend:127.0.0.1 --add-host frontend:127.0.0.1 -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.28-alpine nginx -t
+
+      - name: Validate release scripts
+        run: |
+          bash -n scripts/stage-release.sh
+          bash -n scripts/stage-init.sh
+          shellcheck -S error scripts/stage-*.sh
+      - name: Check one-time secret generation
+        run: |
+          export HOME="$RUNNER_TEMP"
+          bash scripts/stage-init.sh stage.example.org
+          test "$(stat -c '%a' "$HOME/travel-planner-stage/stage.env")" = 600
+          if bash scripts/stage-init.sh stage.example.org; then exit 1; fi
+          source "$HOME/travel-planner-stage/stage.env"
+          [[ "$STAGE_HASH" == '$2'* && ${#CSRF_SECRET} == 64 && ${#POSTGRES_PASSWORD} == 64 ]]
